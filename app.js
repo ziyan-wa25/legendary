@@ -24,6 +24,7 @@
   let cardSeq = 0;
   const cards = {};           // cardId -> { quote, manual, overrides, editing, ... }
   let sending = false;
+  let picture='',pictureVersion=0,preparing=false;
   let priceData = null;       // 配件价格表缓存（/api/catalog）
   let pricePerms = null;      // 价格页权限标志（canEditPrice/canEditMachine/canEditTotal/canChat，功能权限表驱动）
   let priceMachineId = null;  // 价格表当前查看的机型
@@ -262,6 +263,8 @@
     token = '';
     me = null;
     chatContext = [];
+    clearPicture();
+    $('#input').value='';
     localStorage.removeItem('legendary_token');
     sessionStorage.removeItem('legendary_imp_token');
     impToken = '';
@@ -370,6 +373,8 @@
 
   function newChat() {
     chatContext = [];
+    clearPicture();
+    $('#input').value='';
     cardsClear();
     $('#messages').innerHTML = '';
     showWelcome();
@@ -417,32 +422,101 @@
   }
 
   function setSending(on) {
-    $('#send').disabled = on;
+    $('#send').disabled = on||preparing;
+    $('#picture-pick').disabled = on;
+    $('#picture-strip button').disabled = on;
   }
 
+  function clearPicture(){
+    pictureVersion++;picture='';preparing=false;
+    const thumb=$('#picture-strip img');
+    thumb.removeAttribute('src');thumb.classList.add('hidden');
+    $('#picture-strip').classList.add('hidden');
+    setSending(sending);
+  }
+  async function choosePicture(file){
+    if(!file||sending)return;
+    clearPicture();
+    const version=pictureVersion,label=$('#picture-strip span');
+    $('#picture-strip').classList.remove('hidden');
+    preparing=true;setSending(false);label.textContent='正在处理图片…';
+    try{
+      if(!['image/jpeg','image/png','image/webp'].includes(file.type)||file.size>15*1024*1024)
+        throw Error('请选择 15 MB 以内的 JPG、PNG 或 WebP 图片');
+      const source=new Image(),url=URL.createObjectURL(file);
+      try{source.src=url;await source.decode();}finally{URL.revokeObjectURL(url);}
+      if(version!==pictureVersion)return;
+      if(!source.naturalWidth||!source.naturalHeight||source.naturalWidth*source.naturalHeight>40000000)
+        throw Error('图片尺寸过大，请裁剪后重试');
+      const canvas=document.createElement('canvas'),size=Math.max(source.naturalWidth,source.naturalHeight);
+      for(const limit of [2400,2000,1600,1280]){
+        const scale=Math.min(1,limit/size);
+        canvas.width=Math.max(1,Math.round(source.naturalWidth*scale));
+        canvas.height=Math.max(1,Math.round(source.naturalHeight*scale));
+        const ctx=canvas.getContext('2d');ctx.fillStyle='white';ctx.fillRect(0,0,canvas.width,canvas.height);
+        ctx.drawImage(source,0,0,canvas.width,canvas.height);
+        const jpeg=canvas.toDataURL('image/jpeg',.9);
+        if(jpeg.startsWith('data:image/jpeg;base64,')&&jpeg.length<=1900000){picture=jpeg;break;}
+      }
+      if(!picture)throw Error('请裁剪配置区域后重试');
+      const thumb=$('#picture-strip img');thumb.src=picture;thumb.classList.remove('hidden');
+      label.textContent='发送后由 DeepSeek 识别配置，可补充文字。请先遮挡敏感信息。';
+    }catch(e){if(version===pictureVersion)label.textContent='图片处理失败：'+e.message;}
+    finally{if(version===pictureVersion){preparing=false;setSending(sending);}}
+  }
+  $('#picture-pick').onclick=()=>$('#picture-file').click();
+  $('#picture-file').onchange=e=>{choosePicture(e.target.files[0]);e.target.value='';};
+  $('#picture-strip button').onclick=clearPicture;
+  $('#input').addEventListener('paste',e=>{
+    const file=Array.from(e.clipboardData?.files||[]).find(f=>f.type.startsWith('image/'));
+    if(file){e.preventDefault();choosePicture(file);}
+  });
   async function send() {
-    const ta = $('#input');
-    const text = ta.value.trim();
-    if (!text || sending) return;
-    ta.value = '';
-    ta.style.height = 'auto';
-    appendUserMsg(text);
-    chatContext.push({ role: 'user', content: text });
+    const ta=$('#input'),context=chatContext,account=me;
+    let text=ta.value.trim();
+    if((!text&&!picture)||sending||preparing)return;
+    const image=picture,version=pictureVersion;
+    const current=()=>context===chatContext&&me===account;
     sending = true;
     setSending(true);
-    const tip = appendTyping();
     try {
-      const r = await api('POST', '/api/chat', { messages: chatContext });
-      tip.remove();
-      appendAssistantMsg(r.reply, r.quote || null);
-      chatContext.push({ role: 'assistant', content: r.contextSummary || r.reply || '' });
-    } catch (e) {
-      tip.remove();
-      appendAssistantMsg('出错了：' + e.message, null);
+      if(image){
+        ta.readOnly=true;
+        const label=$('#picture-strip span');label.textContent='正在识别机型、规格和数量…';
+        try{
+          const result=await api('POST','/api/quote-image',{image});
+          if(!current()||version!==pictureVersion)return;
+          if(!result.specs)throw Error('未获取配置，请确认后端版本');
+          text=(text||'请按图片配置报价')+'\n图片识别结果：\n'+result.specs;
+          clearPicture();
+          if(result.uncertain||text.length>8000){
+            ta.value=text;ta.dispatchEvent(new Event('input'));
+            appendAssistantMsg('请核对输入框中的识别内容，补充模糊信息并控制在 8000 字以内，再发送报价。',null);
+            return;
+          }
+        }catch(e){
+          if(current()&&version===pictureVersion)label.textContent=e.status===404?'图片报价需要更新云函数，文字报价仍可使用。':e.message;
+          return;
+        }finally{ta.readOnly=false;}
+      }
+      ta.value='';ta.style.height='auto';
+      appendUserMsg(text);
+      const tip=appendTyping(),msg={role:'user',content:text};
+      try{
+        const r=await api('POST','/api/chat',{messages:[...context,msg]});
+        if(!current())return;
+        appendAssistantMsg(r.reply,r.quote||null);
+        context.push(msg,{role:'assistant',content:r.contextSummary||r.reply||''});
+      }catch(e){
+        if(current()){
+          appendAssistantMsg('出错了：'+e.message,null);
+          if(!ta.value){ta.value=text;ta.dispatchEvent(new Event('input'));}
+        }
+      }finally{tip.remove();}
     } finally {
       sending = false;
       setSending(false);
-      $('#input').focus();
+      if(current()&&!$('#chat-page').classList.contains('hidden'))ta.focus();
     }
   }
 

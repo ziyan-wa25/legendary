@@ -9,7 +9,7 @@
   <link rel="manifest" href="manifest.json">
   <link rel="icon" type="image/png" href="icon-192.png?v=legendary1">
   <link rel="apple-touch-icon" href="icon-192.png?v=legendary1">
-  <link rel="stylesheet" href="styles.css?v=legendary-price-style1">
+  <link rel="stylesheet" href="styles.css?v=legendary-vision1">
 </head>
 
 <body>
@@ -80,7 +80,13 @@
       <!-- 对话页 -->
       <div id="chat-page" class="chat-page">
         <div id="messages" class="messages"></div>
+        <div id="picture-strip" class="picture-strip hidden" aria-live="polite">
+          <img class="hidden" alt="待发送的配置图片">
+          <span></span><button type="button" aria-label="移除图片">移除</button>
+        </div>
         <div class="input-bar">
+          <input id="picture-file" type="file" accept="image/jpeg,image/png,image/webp" hidden>
+          <button id="picture-pick" type="button" title="选择图片或粘贴截图" aria-label="添加配置图片"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="8.5" cy="9" r="1.5"/><path d="m4 17 5-5 4 4 3-3 5 5"/></svg></button>
           <textarea id="input" rows="1" placeholder="输入需求，Enter 发送 / Shift+Enter 换行&#10;"></textarea>
           <button id="send">发送</button>
         </div>
@@ -135,7 +141,7 @@
 
   <script src="config.js?v=20261120-fix43"></script>
   <script src="xlsx.full.min.js?v=20261120-fix43"></script>
-  <script src="app.js?v=legendary-perms-retry1"></script>
+  <script src="app.js?v=legendary-vision1"></script>
 
 </body>
 

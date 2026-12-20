@@ -289,6 +289,14 @@ input, textarea { font-family: inherit; outline: none; }
 }
 .input-bar button:disabled { opacity: .55; }
 
+.picture-strip { display:flex; align-items:center; flex:none; gap:12px; width:min(calc(100% - 32px),954px); margin:0 auto; padding:10px 12px; border:1px solid #eadfe1; border-radius:10px; background:#fff; color:#6a6264; font-size:13px; }
+.picture-strip img { width:68px; height:68px; object-fit:contain; border-radius:6px; background:#f5f2f2; flex:none; }
+.picture-strip span { flex:1; min-width:0; overflow-wrap:anywhere; }
+.picture-strip button { border:1px solid #e8dedf; background:white; color:#a82038; padding:6px 10px; border-radius:7px; flex:none; }
+.app .input-bar #picture-pick { display:grid; place-items:center; flex:none; width:46px; height:46px; padding:0; background:#fff; color:#a82038; border:1px solid #e9e0e2; border-radius:9px; box-shadow:none; }
+.app .input-bar #picture-pick:hover { background:#f8eaed; }
+@media(max-width:768px){.picture-strip{width:calc(100% - 20px);gap:8px;padding:8px}.picture-strip img{width:50px;height:50px}.app .input-bar #picture-pick{width:40px;height:44px}.input-bar textarea{min-width:0}}
+
 /* ===== 弹窗 ===== */
 .modal-mask {
   position: fixed; inset: 0; z-index: 50;
