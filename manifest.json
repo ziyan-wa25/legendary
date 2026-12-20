@@ -1,7 +1,7 @@
 {
   "id": "./legendary-dual",
-  "name": "传奇天地报价工具",
-  "short_name": "传奇报价",
+  "name": "传奇报价工具",
+  "short_name": "传奇报价工具",
   "description": "双价格报价、库存和外派预约",
   "lang": "zh-CN",
   "start_url": "./",

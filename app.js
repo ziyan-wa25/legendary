@@ -955,7 +955,8 @@
       tr.appendChild(tdOp);
       if(c.costs){
         const cell=costCell(tr,'td','');
-        cell.append(priceButton(c.costs.get(row.name),n=>{
+        if(me.role!=='admin')cell.textContent=fmt(c.costs.get(row.name));
+        else cell.append(priceButton(c.costs.get(row.name),n=>{
           c.costs.set(row.name,n);
           recomputeCard(c.id);
         }));
@@ -1986,7 +1987,7 @@
           });
           submit.disabled=true;agree.onchange=()=>submit.disabled=!agree.checked;
           report.append(el('strong','',summary(r)),
-            el('p','','缺少规则 '+r.missing+' 台 · 配置差异 '+r.notes.length+' 项。原价单独保留，成本价和售价留空。'),
+            el('p','','缺少规则 '+r.missing+' 台 · 配置差异 '+r.notes.length+' 项。原价保留为迁移记录，并用于初始化售价，成本价留空。'),
             details('各机型配件数及规则来源',r.rules.map(i=>i.id+' · '+i.count+' 条 · '+i.source+' '+i.length+' 字')),
             details('本地目录差异',r.changes),details('本地移除和变更明细 '+r.diffs.length+' 条',r.diffs),details('配置冲突与覆盖明细',r.notes),
             details('仅在机型明细出现的配件 '+r.notInMaster.length+' 种',r.notInMaster),
@@ -2601,7 +2602,7 @@
       const r = await api('GET', '/api/catalog');
       priceData = r.machines || [];
       priceTotal = r.totalSheet || [];
-      pricePerms = { canEditPrice: !!r.canEditPrice, canEditMachine: !!r.canEditMachine, canEditTotal: !!r.canEditTotal, canChat: !!r.canChat }; // 功能权限表驱动
+      pricePerms = { canViewCost:me.role==='admin'||!!r.canViewCost, canEditPrice: !!r.canEditPrice, canEditMachine: !!r.canEditMachine, canEditTotal: !!r.canEditTotal, canChat: !!r.canChat }; // 功能权限表驱动
       if (!priceTotalMode && !priceMachineId || !priceData.some((m) => m.id === priceMachineId)) {
         const priced = priceData.find((m) => m.priced);
         priceMachineId = priced ? priced.id : (priceData[0] && priceData[0].id);
@@ -2619,7 +2620,7 @@
     api('GET', '/api/catalog').then((r) => {
       priceData = r.machines || [];
       priceTotal = r.totalSheet || [];
-      pricePerms = { canEditPrice: !!r.canEditPrice, canEditMachine: !!r.canEditMachine, canEditTotal: !!r.canEditTotal, canChat: !!r.canChat };
+      pricePerms = { canViewCost:me.role==='admin'||!!r.canViewCost, canEditPrice: !!r.canEditPrice, canEditMachine: !!r.canEditMachine, canEditTotal: !!r.canEditTotal, canChat: !!r.canChat };
       if (!priceTotalMode && !priceMachineId || !priceData.some((m) => m.id === priceMachineId)) {
         const priced = priceData.find((m) => m.priced);
         priceMachineId = priced ? priced.id : (priceData[0] && priceData[0].id);
@@ -3291,8 +3292,8 @@
           tdPrice.appendChild(el('span', '', i.price === null || i.price === undefined ? '—' : fmt(i.price)));
         }
         tr.appendChild(tdPrice);
-        if(me.role==='admin'){
-          priceCell(tr,'*',i,'costPrice',!priceBatch);
+        if(pricePerms?.canViewCost){
+          priceCell(tr,'*',i,'costPrice',me.role==='admin'&&!priceBatch);
         }
 
         if (canTotal) {
@@ -3348,7 +3349,7 @@
     return button;
   }
   function priceColumns(op){
-    return ['配件','售价',...(me.role==='admin'?['成本价']:[]),...(op?['操作']:[])];
+    return ['配件','售价',...(pricePerms?.canViewCost?['成本价']:[]),...(op?['操作']:[])];
   }
   function priceButton(price,save){
     const b=el('button','btn-edit',fmt(price));
@@ -3374,7 +3375,7 @@
     tr.append(td);
   }
   function priceTools(box,id,items,canEdit){
-    const admin=me.role==='admin';
+    const admin=pricePerms?.canViewCost;
     const bar=el('div','price-toolbar');
     bar.append(downloadButton('配件价格',()=>[
       ['机型','配件','售价',...(admin?['成本价']:[])],
@@ -3391,6 +3392,7 @@
             if(r['机型']!==id)throw Error('机型与当前表不符');
             const row={name:r['配件']};
             for(const [col,key] of [['售价','salePrice'],['成本价','costPrice']]){
+              if(key==='costPrice'&&me.role!=='admin')continue;
               if(r[col]==null||String(r[col]).trim()==='')continue;
               if(!Number.isFinite(+r[col])||+r[col]<0)throw Error('价格无效 '+row.name);
               row[key]=+r[col];
@@ -3479,8 +3481,8 @@
         const tr = el('tr');
         tr.appendChild(el('td', '', i.name));
         priceCell(tr,m.id,i,'salePrice',canPrice&&!delMode);
-        if(me.role==='admin'){
-          priceCell(tr,m.id,i,'costPrice',!delMode);
+        if(pricePerms?.canViewCost){
+          priceCell(tr,m.id,i,'costPrice',me.role==='admin'&&!delMode);
         }
         if (delMode) {
           const toBeDeleted = priceBatch.deletions.has(i.name);
