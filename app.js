@@ -3000,10 +3000,10 @@
     await loadPriceData();
   }
 
-  // 批量编辑保存：只提交真正改动的行（改名/改价/删除），一次原子写入（总表模式走总表接口，删除写穿各机型）
+  // 成本单独批量提交，避免仅改成本时触发总表对各机型售价的同步。
   async function saveBatchEdits(items, machineId) {
     const isTotal = !machineId;
-    const changes = [];
+    const changes = [], costs = [];
     for (const orig of Object.keys(priceBatch.edits)) {
       if (priceBatch.deletions && priceBatch.deletions.has(orig)) continue; // 待删行不提交修改
       const e = priceBatch.edits[orig];
@@ -3012,6 +3012,13 @@
       const newName = String(e.name || '').trim();
       const nameChanged = newName !== orig;
       const priceChanged = normPrice(e.price) !== normPrice(cur.price);
+      if(isTotal && me.role==='admin' && normPrice(e.costPrice)!==normPrice(cur.costPrice)){
+        const costPrice=normPrice(e.costPrice)===''?null:Number(e.costPrice);
+        if(costPrice!=null&&(!Number.isFinite(costPrice)||costPrice<0||costPrice>1e12)){
+          alert('成本价无效：'+orig);return;
+        }
+        costs.push({name:newName,costPrice});
+      }
       if (!nameChanged && !priceChanged) continue;
       if (!newName) { alert('配件名不能为空（' + orig + '），请填好再保存'); return; }
       changes.push({
@@ -3029,7 +3036,7 @@
       });
     }
     const deletions = isTotal && priceBatch.deletions ? Array.from(priceBatch.deletions) : [];
-    if (!changes.length && !deletions.length) { priceBatch = null; renderPriceTable(); return; }
+    if (!costs.length && !changes.length && !deletions.length) { priceBatch = null; renderPriceTable(); return; }
     if (deletions.length) {
       if (!confirm('将保存 ' + changes.length + ' 条修改，并删除 ' + deletions.length +
         ' 个配件：\n' + deletions.join('、') +
@@ -3037,7 +3044,27 @@
     }
     try {
       if (machineId) await api('POST', '/api/catalog-items-batch', { machine: machineId, changes });
-      else await api('POST', '/api/total-items-batch', { changes, deletions });
+      else if(changes.length||deletions.length){
+        await api('POST', '/api/total-items-batch', { changes, deletions });
+      }
+      if(costs.length){
+        try{await api('POST','/api/prices',{machine:'*',rows:costs})}
+        catch(err){
+          if(!changes.length&&!deletions.length)throw err;
+          priceBatch=null;
+          priceData=null;
+          await loadPriceData();
+          priceBatch={edits:Object.create(null),deletions:new Set()};
+          for(const row of costs){
+            const current=priceTotal.find(i=>i.name===row.name);
+            if(current)priceBatch.edits[row.name]={...current,costPrice:row.costPrice};
+          }
+          renderPriceTable();
+          alert('其他修改已保存，成本价保存失败，请核对后重试。'+err.message);
+          return;
+        }
+      }
+      priceData=null;
       priceBatch = null;
       await loadPriceData();
     } catch (e) { alert(e.message); }
@@ -3205,11 +3232,15 @@
         const batchBtn = actionButton('批量编辑', 'edit', 'btn-edit');
         batchBtn.classList.add('desk-only'); // 手机端隐藏
         batchBtn.title = '直接在表格里一次改多个配件的名称和价格，也可勾选删除';
-        batchBtn.onclick = () => { priceBatch = { edits: {}, deletions: new Set() }; renderPriceTable(); };
+        batchBtn.onclick = () => { priceBatch = { edits: Object.create(null), deletions: new Set() }; renderPriceTable(); };
         toolbar.appendChild(batchBtn);
       } else {
         const saveBtn = el('button', 'btn-edit ok', '保存全部修改');
-        saveBtn.onclick = () => saveBatchEdits(priceTotal, null);
+        saveBtn.onclick = async () => {
+          saveBtn.disabled=cancelBtn.disabled=true;
+          try{await saveBatchEdits(priceTotal,null)}
+          finally{saveBtn.disabled=cancelBtn.disabled=false}
+        };
         const cancelBtn = el('button', 'btn-edit', '取消批量');
         cancelBtn.onclick = () => { priceBatch = null; renderPriceTable(); };
         toolbar.appendChild(saveBtn);
@@ -3259,14 +3290,14 @@
         const toBeDeleted = !!(priceBatch && priceBatch.deletions && priceBatch.deletions.has(i.name));
         const tdName = el('td');
         if (priceBatch) {
-          const e0 = priceBatch.edits[i.name] || (priceBatch.edits[i.name] = { name: i.name, price: i.price });
+          const e0 = priceBatch.edits[i.name] || (priceBatch.edits[i.name] = { name: i.name, price: i.price, costPrice:i.costPrice });
           const inN = el('input', 'edit-input batch-name');
           inN.type = 'text';
           inN.value = e0.name;
           inN.oninput = () => {
             e0.name = inN.value;
             tr.classList.toggle('batch-changed',
-              e0.name !== i.name || normPrice(e0.price) !== normPrice(i.price));
+              e0.name !== i.name || normPrice(e0.price) !== normPrice(i.price) || normPrice(e0.costPrice)!==normPrice(i.costPrice));
           };
           tdName.appendChild(inN);
         } else {
@@ -3285,7 +3316,7 @@
           inP.oninput = () => {
             e0.price = inP.value;
             tr.classList.toggle('batch-changed',
-              e0.name !== i.name || normPrice(e0.price) !== normPrice(i.price));
+              e0.name !== i.name || normPrice(e0.price) !== normPrice(i.price) || normPrice(e0.costPrice)!==normPrice(i.costPrice));
           };
           tdPrice.appendChild(inP);
         } else {
@@ -3293,7 +3324,24 @@
         }
         tr.appendChild(tdPrice);
         if(pricePerms?.canViewCost){
-          priceCell(tr,'*',i,'costPrice',me.role==='admin'&&!priceBatch);
+          if(priceBatch && me.role==='admin'){
+            const e0=priceBatch.edits[i.name];
+            const td=el('td','num');
+            const input=el('input','edit-input');
+            input.type='number';
+            input.min='0';
+            input.step='any';
+            input.placeholder='可留空';
+            input.setAttribute('aria-label',i.name+' 成本价');
+            input.value=e0.costPrice??'';
+            input.oninput=()=>{
+              e0.costPrice=input.validity.badInput?'invalid':input.value;
+              tr.classList.toggle('batch-changed',e0.name!==i.name ||
+                normPrice(e0.price)!==normPrice(i.price)||normPrice(e0.costPrice)!==normPrice(i.costPrice));
+            };
+            td.append(input);
+            tr.append(td);
+          }else priceCell(tr,'*',i,'costPrice',me.role==='admin');
         }
 
         if (canTotal) {
