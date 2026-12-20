@@ -454,6 +454,7 @@
     paneSimple.appendChild(pre);
     const paneDetail = el('div', 'qc-pane');
     const tableWrap = el('div');
+    tableWrap.style.overflowX='auto';
     paneDetail.appendChild(tableWrap);
     if (quote.missing && quote.missing.length) {
       paneDetail.appendChild(buildMissingSection(id, quote.missing));
@@ -491,13 +492,7 @@
     foot.appendChild(bSave);
     if(quote.costQuote){
       c.costs=new Map(quote.costQuote.items.map(i=>[i.name,i.price]));
-      const panel=el('details','qc-pane');
-      c.costTitle=el('summary','qc-sub');
-      c.costBox=el('div');
-      const copy=el('button','qc-btn','复制成本报价');
-      copy.onclick=()=>copyText(c.costRows.map(row=>row.join('\t')).join('\n'),copy);
-      panel.append(c.costTitle,c.costBox,copy,downloadButton('成本报价',()=>c.costRows));
-      card.append(panel);
+      foot.append(downloadButton('成本报价',()=>c.costRows));
     }
     card.appendChild(foot);
     recomputeCard(id);
@@ -514,31 +509,43 @@
     return card;
   }
 
-  function buildDetailTable(items, total) {
+  function costCell(row,tag,value){
+    const cell=el(tag,'num',value);
+    cell.style.userSelect='none';
+    cell.style.whiteSpace='nowrap';
+    cell.style.borderLeft='1px solid #e9e5e3';
+    row.append(cell);
+    return cell;
+  }
+
+  function buildDetailTable(items, total, costQuote) {
     const tbl = el('table');
     const thead = el('thead');
     const trh = el('tr');
-    ['配件', '单价', '数量', '小计'].forEach((h, i) => {
+    ['配件', '售价', '数量', '售价小计'].forEach((h, i) => {
       const th = el('th', i >= 1 ? 'num' : '', h);
       trh.appendChild(th);
     });
+    if(costQuote)costCell(trh,'th','成本价');
     thead.appendChild(trh);
     tbl.appendChild(thead);
     const tbody = el('tbody');
-    (items || []).forEach((it) => {
+    (items || []).forEach((it,index) => {
       const tr = el('tr');
       tr.appendChild(el('td', '', it.name));
       tr.appendChild(el('td', 'num', fmt(it.price)));
       tr.appendChild(el('td', 'num', '×' + it.qty));
       tr.appendChild(el('td', 'num', fmt(it.subtotal)));
+      if(costQuote)costCell(tr,'td',fmt(costQuote.items[index]?.price));
       tbody.appendChild(tr);
     });
-    if (total !== null && total !== undefined) {
+    {
       const trT = el('tr', 'qc-total-row');
       const tdT = el('td', 'qc-total-label', '合计金额');
       tdT.colSpan = 3;
       trT.appendChild(tdT);
       trT.appendChild(el('td', 'num qc-total-num', fmt(total)));
+      if(costQuote)costCell(trT,'td','成本 '+fmt(costQuote.total));
       tbody.appendChild(trT);
     }
     tbl.appendChild(tbody);
@@ -668,10 +675,11 @@
     const tbl = el('table');
     const thead = el('thead');
     const trh = el('tr');
-    ['配件', '单价', '数量', '小计', '操作'].forEach((h, i) => {
+    ['配件', '售价', '数量', '售价小计', '操作'].forEach((h, i) => {
       const th = el('th', i >= 1 && i <= 3 ? 'num' : (i === 4 ? 'op-col' : ''), h);
       trh.appendChild(th);
     });
+    if(c.costs)costCell(trh,'th','成本价');
     thead.appendChild(trh);
     tbl.appendChild(thead);
     const tbody = el('tbody');
@@ -769,6 +777,7 @@
       tdO.appendChild(document.createTextNode(' '));
       tdO.appendChild(cancel);
       tr.appendChild(tdO);
+      if(c.costs)costCell(tr,'td','');
       tbody.appendChild(tr);
       setTimeout(() => { inN.focus(); }, 0);
     };
@@ -944,6 +953,13 @@
         tdOp.appendChild(del);
       }
       tr.appendChild(tdOp);
+      if(c.costs){
+        const cell=costCell(tr,'td','');
+        cell.append(priceButton(c.costs.get(row.name),n=>{
+          c.costs.set(row.name,n);
+          recomputeCard(c.id);
+        }));
+      }
       tbody.appendChild(tr);
       // 行级插入：在点击「插入」的那行下面显示输入行
       if (c.adding && c.adding.after === row.name) appendAddRow();
@@ -957,6 +973,7 @@
     trT.appendChild(tdT);
     trT.appendChild(el('td', 'num qc-total-num', '¥' + fmt(total)));
     trT.appendChild(el('td', ''));
+    if(c.costs)costCell(trT,'td','成本 '+fmt(c.costTotal));
     tbody.appendChild(trT);
 
     tbl.appendChild(tbody);
@@ -1095,7 +1112,7 @@
     const all=items.concat(manual);
     const total=sumQuote(all)??'待定';
     c.saleRows=quoteRows(all);
-    if(c.costBox){
+    if(c.costs){
       const costs=all.map(i=>{
         const item=priceData?.find(m=>m.id===c.quote.machine)?.items.find(x=>x.name===i.name);
         const price=c.costs.has(i.name)?c.costs.get(i.name):item?.costPrice??priceTotal.find(t=>t.name===i.name)?.costPrice??null;
@@ -1103,14 +1120,7 @@
         return {...i,price,subtotal:price==null?null:Math.round(i.qty*price*100)/100};
       });
       c.costRows=quoteRows(costs);
-      c.costTitle.textContent='成本报价 · 合计 '+fmt(sumQuote(costs));
-      const table=buildDetailTable(costs,sumQuote(costs));
-      table.querySelectorAll('tbody tr').forEach((row,index)=>{
-        if(!costs[index])return;
-        const i=costs[index];
-        row.cells[1].replaceChildren(priceButton(i.price,n=>{c.costs.set(i.name,n);recomputeCard(cardId)}));
-      });
-      c.costBox.replaceChildren(table);
+      c.costTotal=sumQuote(costs);
     }
     // 简洁版：目录件用简称，缺项用名称，空格分隔 + 总价行
     const parts = items.map((i) => (i.qty > 1 ? i.short + '×' + i.qty : i.short));
@@ -1919,6 +1929,30 @@
         const r=await call('verify');
         msg.textContent=summary(r)+'，原价及配置与导入时一致。';
         report.replaceChildren(details('缺少规则 '+r.missing.length+' 台',r.missing));
+      }));
+      if(status.configured)actions.append(button('用原价补齐空白售价',async()=>{
+        const plan=async()=>{
+          const {machines,totalSheet}=await api('GET','/api/catalog');
+          const master=new Map(totalSheet.map(i=>[i.name,i]));
+          const batches=[];
+          for(const {id,items} of [...machines,{id:'*',items:totalSheet}]){
+            const rows=items.filter(i=>i.price==null && Number.isFinite(i.originalPrice) &&
+              (id==='*'||master.get(i.name)?.originalPrice!==i.originalPrice))
+              .map(i=>({name:i.name,salePrice:i.originalPrice}));
+            if(rows.length)batches.push({machine:id,rows});
+          }
+          return batches;
+        };
+        const batches=await plan();
+        if(!batches.length){msg.textContent='没有可补齐的空白售价。';return}
+        if(!confirm('按迁移原价填入空白售价，总表同价配件跟随总表。保留现有售价和成本价。请暂停其他改价操作，继续填充？'))return;
+        try{
+          for(const [index,batch] of batches.entries()){
+            msg.textContent='正在填充售价 '+(index+1)+' / '+batches.length;
+            await api('POST','/api/prices',batch);
+          }
+          msg.textContent=(await plan()).length?'仍有未填售价，请核对。':'售价填充完成，成本价保持原样。';
+        }finally{priceData=null;await loadPriceData()}
       }));
       if(!status.configured){
         const excel=status.imported?null:picker('原系统完整工作簿','.xlsx');
@@ -3259,7 +3293,6 @@
         tr.appendChild(tdPrice);
         if(me.role==='admin'){
           priceCell(tr,'*',i,'costPrice',!priceBatch);
-          tr.append(el('td','num',i.originalPrice??'—'));
         }
 
         if (canTotal) {
@@ -3315,7 +3348,7 @@
     return button;
   }
   function priceColumns(op){
-    return ['配件','售价',...(me.role==='admin'?['成本价','原价']:[]),...(op?['操作']:[])];
+    return ['配件','售价',...(me.role==='admin'?['成本价']:[]),...(op?['操作']:[])];
   }
   function priceButton(price,save){
     const b=el('button','btn-edit',fmt(price));
@@ -3344,8 +3377,8 @@
     const admin=me.role==='admin';
     const bar=el('div','price-toolbar');
     bar.append(downloadButton('配件价格',()=>[
-      ['机型','配件','售价',...(admin?['成本价','原价']:[])],
-      ...items.map(i=>[id,i.name,i.price,...(admin?[i.costPrice,i.originalPrice]:[])])
+      ['机型','配件','售价',...(admin?['成本价']:[])],
+      ...items.map(i=>[id,i.name,i.price,...(admin?[i.costPrice]:[])])
     ]));
     if(canEdit){
       const pick=el('input');pick.type='file';pick.accept='.xlsx,.xls';
@@ -3381,7 +3414,7 @@
 
     if (canPrice) {
       box.appendChild(el('div', 'price-banner admin',
-        '点击价格可单独修改。Excel 导入按机型和配件名称匹配，空白单元格保留现价。原价仅供核对。'));
+        '点击价格可单独修改。Excel 导入按机型和配件名称匹配，空白单元格保留现价。'));
       const toolbar = el('div', 'price-toolbar');
       if (priceBatch && priceBatch.mode === 'machine-delete') {
         const delBtn = el('button', 'btn-edit danger', '删除所选（' + priceBatch.deletions.size + '）');
@@ -3448,7 +3481,6 @@
         priceCell(tr,m.id,i,'salePrice',canPrice&&!delMode);
         if(me.role==='admin'){
           priceCell(tr,m.id,i,'costPrice',!delMode);
-          tr.append(el('td','num',i.originalPrice??'—'));
         }
         if (delMode) {
           const toBeDeleted = priceBatch.deletions.has(i.name);
@@ -3502,13 +3534,11 @@
     body.appendChild(el('pre', 'modal-pre', h.simple));
 
     body.appendChild(el('div', 'qc-sub', '复杂版'));
-    body.appendChild(buildDetailTable(h.items, h.total));
-    body.append(downloadButton('售价报价',()=>quoteRows(h.items)));
-    if(h.costQuote){
-      const copy=el('button','qc-btn','复制成本报价');
-      copy.onclick=()=>copyText(h.costQuote.detail,copy);
-      body.append(el('div','qc-sub','成本报价'),buildDetailTable(h.costQuote.items,h.costQuote.total),copy,downloadButton('成本报价',()=>quoteRows(h.costQuote.items)));
-    }
+    const wrap=el('div');
+    wrap.style.overflowX='auto';
+    wrap.append(buildDetailTable(h.items,h.total,h.costQuote));
+    body.append(wrap,downloadButton('售价报价',()=>quoteRows(h.items)));
+    if(h.costQuote)body.append(downloadButton('成本报价',()=>quoteRows(h.costQuote.items)));
     if (h.missing && h.missing.length) {
       const d = el('div', 'qc-sub warn', '缺项');
       body.appendChild(d);
