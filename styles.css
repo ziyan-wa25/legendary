@@ -1240,3 +1240,26 @@ input,select,textarea { accent-color:var(--brand); caret-color:var(--brand); }
 .migration summary { cursor:pointer; color:var(--brand); }
 .migration pre { padding:10px; font:inherit; line-height:1.8; background:var(--canvas); white-space:pre-wrap; overflow-wrap:anywhere; max-height:215px; overflow:auto; }
 .migration button:disabled { opacity:.45; cursor:default; }
+
+
+/* 配件价格表中的可编辑价格与普通数字保持一致。 */
+#price-content .price-value {
+  display:inline;
+  font:inherit;
+  color:inherit;
+  font-variant-numeric:inherit;
+  line-height:inherit;
+  text-align:right;
+  border:0;
+  border-radius:2px;
+  background:transparent;
+  box-shadow:none;
+  padding:0;
+  margin:0;
+  min-width:0;
+  cursor:pointer;
+}
+#price-content .price-value:focus-visible {
+  outline:2px solid var(--brand);
+  outline-offset:3px;
+}

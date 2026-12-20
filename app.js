@@ -3419,7 +3419,16 @@
   function priceCell(tr,id,item,key,edit){
     const price=key==='salePrice'?item.price:item.costPrice;
     const td=el('td','num');
-    td.append(edit?priceButton(price,n=>savePrices(id,[{name:item.name,[key]:n}])):fmt(price));
+    const display=price==null?'—':fmt(price);
+    if(edit){
+      const button=priceButton(price,n=>savePrices(id,[{name:item.name,[key]:n}]));
+      button.className='price-value';
+      button.type='button';
+      button.textContent=display;
+      button.title='点击修改'+(key==='salePrice'?'售价':'成本价');
+      button.setAttribute('aria-label',item.name+' '+(key==='salePrice'?'售价':'成本价')+' '+display);
+      td.append(button);
+    }else td.append(display);
     tr.append(td);
   }
   function priceTools(box,id,items,canEdit){
