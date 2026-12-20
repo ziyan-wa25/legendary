@@ -1655,7 +1655,8 @@
     tr.appendChild(tdQty);
     if (stockData.canSeeCost) {
       const tdCost = el('td', 'num');
-      tdCost.appendChild(stockCellInput(e.cost, (ev) => { e.cost = ev.target.value; }));
+      if(stockData.canEditCost||me?.role==='admin')tdCost.appendChild(stockCellInput(e.cost, (ev) => { e.cost = ev.target.value; }));
+      else tdCost.textContent=fmtCost(orig.cost);
       tr.appendChild(tdCost);
     }
     if (stockData.canSeePrice) {
@@ -1787,8 +1788,8 @@
     const mk = (ph) => { const i = el('input'); i.placeholder = ph; body.appendChild(i); return i; };
     const iName = mk('货品名称（必填）');
     const iQty = mk('库存量（如 40）');
-    const iCost = stockData.canSeeCost?mk('成本价（可留空）'):{value:null};
-    const iPrice = mk('售价（可留空）');
+    const iCost = (stockData.canEditCost||me?.role==='admin')?mk('成本价（可留空）'):{value:null};
+    const iPrice = stockData.canSeePrice?mk('售价（可留空）'):{value:''};
     const iNote = mk('备注（可留空）');
     const iWh = mk('备注（库房）（可留空）');
     const foot = el('div', 'form-row');
