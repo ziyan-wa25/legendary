@@ -54,14 +54,37 @@
   }
 
   const pendingReads = new Map();
+  let cloudQueue=Promise.resolve();
+  const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms));
   function api(method, path, body) {
+    const accountToken=impToken||token;
+    const run=async()=>{
+      const attempts=method==='GET'?3:1;
+      for(let attempt=0;attempt<attempts;attempt++){
+        if(accountToken!==(impToken||token))throw new Error('登录账号发生变化');
+        try{
+          return await requestApi(method,path,body,accountToken);
+        }catch(err){
+          const retryable=err.network||[429,502,503,504].includes(err.status);
+          if(!retryable||attempt===attempts-1||accountToken!==(impToken||token))throw err;
+          await delay(400*(attempt+1));
+        }
+      }
+    };
+    const enqueue=()=>{
+      if(!window.APP_CONFIG?.CLOUD)return run();
+      // 云端 COS 使用单实例，限制浏览器内同时发起的请求。
+      const request=cloudQueue.then(run);
+      cloudQueue=request.catch(()=>{});
+      return request;
+    };
     if (method !== 'GET') {
       pendingReads.clear();
-      return requestApi(method, path, body);
+      return enqueue();
     }
-    const key = JSON.stringify([impToken || token, path]);
+    const key = JSON.stringify([accountToken, path]);
     if (!pendingReads.has(key)) {
-      const request = requestApi(method, path, body).finally(() => {
+      const request = enqueue().finally(() => {
         if (pendingReads.get(key) === request) pendingReads.delete(key);
       });
       pendingReads.set(key, request);
@@ -69,27 +92,33 @@
     return pendingReads.get(key);
   }
 
-  async function requestApi(method, path, body, signal) {
+  async function requestApi(method, path, body, t) {
     const headers = { 'Content-Type': 'application/json' };
-    const t = impToken || token; // 模拟登录标签页用被模拟者的身份
     if (t) headers['Authorization'] = 'Bearer ' + t;
-    const opts = { method, headers, body: body ? JSON.stringify(body) : undefined, cache: 'no-store' }; // 禁用 HTTP 缓存：换账号后绝不允许命中上一任用户的响应
-    if (signal) opts.signal = signal;
-    let res;
+    const opts = { method, headers, body: body ? JSON.stringify(body) : undefined, cache: 'no-store' };
+    const controller=method==='GET'?new AbortController():null;
+    const timer=controller?setTimeout(()=>controller.abort(),30000):null;
+    if(controller)opts.signal=controller.signal;
+    let res,data;
     try {
       res = await fetch(API + path, opts);
+      try { data = await res.json(); } catch (e) {
+        if(res.ok)throw e;
+        data={};
+      }
     } catch (e) {
-      if (signal && signal.aborted) throw new Error('操作已取消');
-      const err=new Error('无法连接本地报价服务');
+      if(t!==(impToken||token))throw new Error('登录账号发生变化');
+      const location=window.APP_CONFIG?.CLOUD?'云端':'本地';
+      const err=new Error(controller?.signal.aborted?'连接'+location+'报价服务超时，请重试':'无法连接'+location+'报价服务，请检查网络或稍后重试');
       err.network=true;
       throw err;
+    }finally{
+      if(timer!==null)clearTimeout(timer);
     }
-    let data = {};
-    try { data = await res.json(); } catch (e) { /* ignore */ }
     if (t !== (impToken || token)) throw new Error('登录账号发生变化');
     if (!res.ok) {
       if (res.status === 401 && me && path !== '/api/login') doLogout(true);
-      const err = new Error(data.error || ('请求失败（' + res.status + '）')); err.status = res.status; throw err;
+      const err = new Error(data?.error || ('请求失败（' + res.status + '）')); err.status = res.status; throw err;
     }
     return data;
   }
@@ -151,7 +180,6 @@
       impToken = '';
       me = { username: r.username, role: r.role, mustChange: !!r.mustChange };
       if (r.mustChange) { forceChangePassword(p); return; } // 仍用初始密码：必须先改密才能进入系统
-      enterApp();
       enterApp();
     } catch (e) {
       $('#login-err').textContent = e.message;
@@ -278,7 +306,8 @@
         await new Promise(resolve => setTimeout(resolve, 25));
       }
     }
-    for (let i = 0; i < 3; i++) warm();
+    const workers=window.APP_CONFIG?.CLOUD?1:3;
+    for (let i = 0; i < workers; i++) warm();
     if (me && me.role === 'admin') {
       refreshDispatchHistory(); // admin 预取历史记录缓存（打开秒渲染）
       prefetchDispatchStats(); // admin 预取本月统计（打开秒渲染）
@@ -2018,13 +2047,15 @@
       head.appendChild(arrow);
       head.appendChild(el('span', 'settings-collapse-title', title));
       const sec = el('div', 'settings-section');
+      let onExpand=null;
       head.onclick = () => {
         const open = sec.style.display !== 'none';
         sec.style.display = open ? 'none' : '';
         arrow.textContent = open ? '▸' : '▾';
+        if(!open && onExpand)onExpand();
       };
       if (!defOpen) sec.style.display = 'none';
-      return { head, sec };
+      return { head, sec, onExpand:fn=>{onExpand=fn;} };
     };
     const openCollapse = (c) => { // 程序化展开折叠区（返回上一级时用）
       c.sec.style.display = '';
@@ -2095,16 +2126,24 @@
       if(window.APP_CONFIG?.CLOUD){
         const ai=mkCollapse('AI 配置管理',false);
         body.append(ai.head,ai.sec);
-        aiPanel(ai.sec);
+        let aiLoaded=false;
+        ai.onExpand(()=>{if(!aiLoaded){aiLoaded=true;aiPanel(ai.sec)}});
       }
       const transfer=mkCollapse('旧系统数据迁移与恢复',false);
       body.append(transfer.head,transfer.sec);
-      migrationPanel(transfer.sec);
+      let transferLoaded=false;
+      transfer.onExpand(()=>{if(!transferLoaded){transferLoaded=true;migrationPanel(transfer.sec)}});
       secPerm.appendChild(el('div', 'modal-hint', '加载中…'));
-      // 功能权限表（异步填充，不阻塞界面）
-      (async () => {
+      // 展开时请求权限，集中处理加载失败和重试。
+      let permLoaded=false, permLoading=false;
+      async function loadPermissionTable(){
+        if(permLoaded||permLoading)return;
+        permLoading=true;
+        secPerm.replaceChildren(el('div','modal-hint','加载中…'));
         try {
           const pr = await api('GET', '/api/perms');
+          if(!secPerm.isConnected)return;
+          if(!Array.isArray(pr.defs)||!Array.isArray(pr.users))throw new Error('权限服务返回的数据格式异常');
           const defs = pr.defs || [];
           const all = pr.all || {};
           const permUsers = pr.users || [];
@@ -2141,12 +2180,18 @@
             });
           });
           if (!defs.length) secPerm.appendChild(el('div', 'modal-hint', '权限注册表为空'));
+          permLoaded=true;
         } catch (e) {
-          secPerm.innerHTML = '';
-          secPerm.appendChild(el('div', 'modal-hint', '权限表加载失败：' + e.message + ''));
-
+          if(secPerm.isConnected){
+            const retry=el('button','btn-edit','重新加载权限表');
+            retry.onclick=loadPermissionTable;
+            secPerm.replaceChildren(el('div','modal-hint','权限表加载失败：'+e.message),retry);
+          }
+        }finally{
+          permLoading=false;
         }
-      })();
+      }
+      permTop.onExpand(loadPermissionTable);
     }
   }
 
